@@ -2,7 +2,7 @@
 
 MedSync is a full-stack healthcare AI app that helps users upload medical reports, organize their records, and ask questions about their own health data using retrieval-augmented generation.
 
-Website: [Visit the live app](https://medsync-rag.vercel.app/)
+Website: [Visit the live app](https://medsync-iota.vercel.app/)
 
 ## What it does
 

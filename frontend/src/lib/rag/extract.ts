@@ -18,7 +18,7 @@ const SCHEMA_LINES = [
   '  "report_date": string,  // YYYY-MM-DD when possible, else ""',
   '  "report_type": string,',
   '  "diagnoses": string[],',
-  '  "medications": string[],',
+  '  "medications": [{"name": string, "dose": string, "frequency": string, "timing": string, "duration": string}],  // dose like "500 mg"; frequency like "twice a day"; timing like "after food"; "" if not stated',
   '  "lab_results": [{"name": string, "value": string, "unit": string, "reference_range": string, "flag": string}],',
   '  "doctor_notes": string,',
   '  "raw_text": string',
@@ -51,7 +51,7 @@ const VISION_PROMPT = [
 const hasContent = (r: StructuredReport) =>
   Boolean(
     r.patient_name || r.report_date || r.report_type || r.diagnoses.length ||
-      r.medications.length || r.lab_results.length || r.doctor_notes
+      r.medication_details.length || r.lab_results.length || r.doctor_notes
   );
 
 /** Machine text of a PDF, page by page. */

@@ -83,6 +83,20 @@ try {
   check("chat list shows the chat", (await u.api("GET", "/api/chat/sessions")).json?.sessions?.length === 1);
   check("greeting answers", (await ask("hello")).answer.length > 0);
 
+  // Trends and report picking, using two ready reports written directly (no model call).
+  const seed = (name, date, value) => admin.from("reports").insert({
+    user_id: u.id, filename: name, storage_path: `${u.id}/${Date.now()}-${name}`, status: "ready",
+    structured_report: { report_date: date, lab_results: [{ name: "Glucose", value, unit: "mg/dL", reference_range: "70 - 100", flag: "" }], medications: [{ name: "Metformin", dose: "500 mg" }] },
+  }).select("id").single();
+  const t1 = await seed("t1.pdf", "2026-01-10", "95");
+  const t2 = await seed("t2.pdf", "2026-03-10", "110");
+  const trends = (await u.api("GET", "/api/reports/trends")).json?.trends;
+  check("trends chart one lab across two reports", trends?.[0]?.name === "Glucose" && trends[0].points.map((p) => p.value).join() === "95,110" && trends[0].high === 100, JSON.stringify(trends));
+  const picked = (await u.api("GET", `/api/reports/latest?id=${t1.data?.id}`)).json;
+  check("a report can be picked by id", picked?.file === "t1.pdf" && picked.structured_report?.medications?.[0]?.name === "Metformin", JSON.stringify(picked));
+  check("unknown report id is 404", (await u.api("GET", "/api/reports/latest?id=nope")).status === 404);
+  check("another user cannot pick this report", (await newUser("c").then((c) => c.api("GET", `/api/reports/latest?id=${t2.data?.id}`))).status === 404);
+
   const stuck = `${u.id}/${Date.now()}-stuck.pdf`;
   await admin.from("reports").insert({ user_id: u.id, filename: "stuck.pdf", storage_path: stuck, status: "processing", updated_at: new Date(Date.now() - 10 * 60e3).toISOString() });
   const list = (await u.api("GET", "/api/reports")).json.reports;

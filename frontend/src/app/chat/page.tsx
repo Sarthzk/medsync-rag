@@ -1,12 +1,14 @@
 "use client";
 import { apiFetch, readApiError } from "@/lib/api";
-import { useState, useRef, useLayoutEffect } from "react";
-import { Send, Loader2, FileText, AlertCircle, Zap, ChevronDown, Download } from "lucide-react";
+import { useState, useRef, useLayoutEffect, useEffect } from "react";
+import { Send, Loader2, FileText, AlertCircle, Zap, ChevronDown, Download, MessageSquare } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { SessionList, type ChatSession } from "@/components/chat/SessionList";
 
 type FaithfulnessVerdict = {
   confidence: number | null;
@@ -28,22 +30,6 @@ interface Message {
   faithfulness?: FaithfulnessVerdict;
   progress?: string;
 }
-
-type HistoryTurn = { user: string; assistant?: string };
-
-/** Pairs each user message with the assistant reply that followed it (last 5 exchanges). */
-const buildHistory = (messages: Message[]): HistoryTurn[] => {
-  const turns: HistoryTurn[] = [];
-  for (const message of messages) {
-    if (message.role === "user") {
-      turns.push({ user: message.content });
-    } else if (message.status !== "error" && message.content && turns.length > 0) {
-      const last = turns[turns.length - 1];
-      if (last.assistant === undefined) last.assistant = message.content;
-    }
-  }
-  return turns.slice(-5);
-};
 
 type LabResult = {
   name: string;
@@ -244,7 +230,14 @@ export default function ChatPage() {
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [isDownloadingSummary, setIsDownloadingSummary] = useState(false);
-  const [sessionId] = useState(() => `session_${Date.now()}`);
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [openingChat, setOpeningChat] = useState(false);
+  const [showList, setShowList] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expandedSources, setExpandedSources] = useState<string | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -278,6 +271,103 @@ export default function ChatPage() {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   };
 
+  const setUrlChat = (id: string | null) => {
+    window.history.replaceState(null, "", id ? `/chat?s=${encodeURIComponent(id)}` : "/chat");
+  };
+
+  const refreshSessions = async () => {
+    try {
+      const res = await apiFetch("/api/chat/sessions");
+      if (res.ok) setSessions(((await res.json()) as { sessions: ChatSession[] }).sessions);
+    } catch (err) {
+      console.error("Failed to load chats:", err);
+    } finally {
+      setSessionsLoaded(true);
+    }
+  };
+
+  const newChat = () => {
+    if (isLoading) return;
+    setActiveId(null);
+    setMessages([]);
+    setError(null);
+    setUrlChat(null);
+    setShowList(false);
+  };
+
+  const openChat = async (id: string) => {
+    if (isLoading) return;
+    setOpeningChat(true);
+    setError(null);
+    setShowList(false);
+    try {
+      const res = await apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`);
+      if (res.status === 404) {
+        setActiveId(null);
+        setMessages([]);
+        setUrlChat(null);
+        return;
+      }
+      if (!res.ok) throw new Error(await readApiError(res, "Could not open this chat."));
+      const data = (await res.json()) as {
+        messages: { id: string; role: "user" | "assistant"; content: string; sources: string[] | null; faithfulness: FaithfulnessVerdict | null; created_at: string }[];
+      };
+      shouldAutoScrollRef.current = true;
+      setMessages(
+        data.messages.map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.content,
+          timestamp: new Date(m.created_at),
+          sources: m.sources ?? [],
+          faithfulness: m.faithfulness ?? undefined,
+          status: "done" as const,
+        }))
+      );
+      setActiveId(id);
+      setUrlChat(id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open this chat.");
+    } finally {
+      setOpeningChat(false);
+    }
+  };
+
+  const renameChat = async (id: string, title: string) => {
+    const res = await apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title }),
+    });
+    if (res.ok) setSessions((list) => list.map((s) => (s.id === id ? { ...s, title } : s)));
+    else setError(await readApiError(res, "Could not rename this chat."));
+  };
+
+  const deleteChat = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await apiFetch(`/api/chat/sessions/${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(await readApiError(res, "Could not delete this chat."));
+      setSessions((list) => list.filter((s) => s.id !== deleteTarget.id));
+      if (deleteTarget.id === activeId) newChat();
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Could not delete this chat.");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // On first load: the chat list, and the chat named in the URL (?s=) if any.
+  useEffect(() => {
+    refreshSessions();
+    const fromUrl = new URLSearchParams(window.location.search).get("s");
+    if (fromUrl) openChat(fromUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleSendMessage = async (event: React.FormEvent) => {
     event.preventDefault();
     const question = input.trim();
@@ -294,7 +384,6 @@ export default function ChatPage() {
       timestamp: new Date(),
     };
     const assistantId = `msg_${now}_assistant`;
-    const history = buildHistory(messages);
 
     setMessages((prev) => [
       ...prev,
@@ -312,7 +401,7 @@ export default function ChatPage() {
       const response = await apiFetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question, session_id: sessionId, history }),
+        body: JSON.stringify({ question, session_id: activeId }),
       });
 
       if (!response.ok) {
@@ -336,6 +425,7 @@ export default function ChatPage() {
             t?: string;
             sources?: unknown;
             status?: string;
+            session?: { id: string; title: string; created: boolean };
             faithfulness?: FaithfulnessVerdict;
             error?: string;
           };
@@ -345,7 +435,15 @@ export default function ChatPage() {
             continue; // Ignore malformed event payloads.
           }
 
-          if (typeof parsed.status === "string") {
+          if (parsed.session) {
+            const { id, title, created } = parsed.session;
+            setActiveId(id);
+            setUrlChat(id);
+            setSessions((list) => [
+              created ? { id, title, updated_at: new Date().toISOString() } : (list.find((x) => x.id === id) ?? { id, title, updated_at: "" }),
+              ...list.filter((x) => x.id !== id),
+            ]);
+          } else if (typeof parsed.status === "string") {
             updateMessage(assistantId, { progress: parsed.status });
           } else if (typeof parsed.t === "string") {
             fullContent += parsed.t;
@@ -426,6 +524,16 @@ export default function ChatPage() {
 
   return (
     <div className="h-dvh bg-[#FDFDFB] flex flex-col">
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete this chat?"
+          message={<>&ldquo;{deleteTarget.title}&rdquo; and its messages will be permanently removed.</>}
+          busy={deleting}
+          error={deleteError}
+          onConfirm={deleteChat}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      )}
       {/* Header */}
       <div className="bg-white border-b border-slate-100 p-4 sm:p-6 shadow-sm">
         <div className="max-w-6xl mx-auto">
@@ -436,6 +544,13 @@ export default function ChatPage() {
               </div>
               <h1 className="text-lg sm:text-2xl lg:text-3xl font-bold text-[#1B4332] truncate">MedSync AI Assistant</h1>
             </div>
+            <button
+              type="button"
+              onClick={() => setShowList((v) => !v)}
+              className="lg:hidden inline-flex items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-[#1B4332] shadow-sm hover:bg-slate-50"
+            >
+              <MessageSquare size={14} /> Chats
+            </button>
             <button
               type="button"
               onClick={handleDownloadSummary}
@@ -451,7 +566,22 @@ export default function ChatPage() {
       </div>
 
       {/* Main Chat Area */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex overflow-hidden relative">
+        {/* Past chats: a column on wide screens, a panel on small ones */}
+        <aside
+          className={`${showList ? "absolute inset-y-0 left-0 z-20 w-72 shadow-xl" : "hidden"} lg:static lg:block lg:w-64 lg:shadow-none shrink-0 border-r border-slate-100`}
+        >
+          <SessionList
+            sessions={sessions}
+            loaded={sessionsLoaded}
+            activeId={activeId}
+            disabled={isLoading || openingChat}
+            onNew={newChat}
+            onOpen={openChat}
+            onRename={renameChat}
+            onDelete={(session) => { setDeleteError(null); setDeleteTarget(session); }}
+          />
+        </aside>
         {/* Chat Messages */}
         <div className="flex-1 flex flex-col overflow-hidden">
           <div

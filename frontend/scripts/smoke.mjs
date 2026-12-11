@@ -60,9 +60,9 @@ try {
   }
   check("ingest reaches ready", status === "ready", status);
 
-  const ask = async (question) => {
+  const ask = async (question, session_id) => {
     const t0 = Date.now();
-    const r = await fetch(base + "/api/chat/stream", { method: "POST", headers: u.headers, body: JSON.stringify({ question }) });
+    const r = await fetch(base + "/api/chat/stream", { method: "POST", headers: u.headers, body: JSON.stringify({ question, session_id }) });
     let raw = "", firstTokenMs = null;
     for await (const chunk of r.body) {
       const piece = Buffer.from(chunk).toString();
@@ -71,10 +71,16 @@ try {
     }
     console.log(`      first token for "${question}": ${firstTokenMs} ms`);
     const events = raw.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).filter((d) => d !== "[DONE]").map((d) => JSON.parse(d));
-    return { answer: events.map((e) => e.t ?? "").join(""), sources: events.find((e) => e.sources)?.sources, error: events.find((e) => e.error) };
+    return { answer: events.map((e) => e.t ?? "").join(""), sources: events.find((e) => e.sources)?.sources, error: events.find((e) => e.error), session: events.find((e) => e.session)?.session };
   };
   const chat = await ask("What medication was I prescribed?");
   check("chat answers from the report and cites it", /ferrous/i.test(chat.answer) && chat.sources?.includes("smoke.pdf"), JSON.stringify(chat));
+  check("chat creates a saved session", !!chat.session?.id && chat.session.created === true, JSON.stringify(chat.session));
+  const follow = await ask("And for how long?", chat.session?.id);
+  check("follow-up joins the same chat", follow.session?.id === chat.session?.id && follow.session?.created === false, JSON.stringify(follow));
+  const saved = (await u.api("GET", `/api/chat/sessions/${chat.session?.id}`)).json;
+  check("saved chat keeps all four messages in order", saved?.messages?.map((m) => m.role).join() === "user,assistant,user,assistant", JSON.stringify(saved?.messages?.map((m) => m.role)));
+  check("chat list shows the chat", (await u.api("GET", "/api/chat/sessions")).json?.sessions?.length === 1);
   check("greeting answers", (await ask("hello")).answer.length > 0);
 
   const stuck = `${u.id}/${Date.now()}-stuck.pdf`;
@@ -93,6 +99,10 @@ try {
 
   const other = await newUser("b");
   check("another user sees none of these reports", (await other.client.from("reports").select("id")).data?.length === 0);
+  check("another user cannot open this chat", (await other.api("GET", `/api/chat/sessions/${chat.session?.id}`)).status === 404);
+  check("another user cannot rename this chat", (await other.api("PATCH", `/api/chat/sessions/${chat.session?.id}`, { title: "x" })).status === 404);
+  check("rename chat", (await u.api("PATCH", `/api/chat/sessions/${chat.session?.id}`, { title: "Iron tablets" })).json?.title === "Iron tablets");
+  check("delete chat", (await u.api("DELETE", `/api/chat/sessions/${chat.session?.id}`)).status === 200 && (await u.api("GET", `/api/chat/sessions/${chat.session?.id}`)).status === 404);
   check("delete account", (await u.api("DELETE", "/api/account")).status === 200);
   check("account is gone", !(await admin.auth.admin.getUserById(u.id)).data?.user);
 } finally {

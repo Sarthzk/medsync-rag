@@ -98,6 +98,8 @@ export async function uploadReport(original: File, displayName: string = origina
     filename,
   });
   if (!res.ok) {
+    // Nothing registered the file, so remove it instead of leaving an orphan in storage.
+    await supabase.storage.from("reports").remove([storagePath]);
     throw new Error(await readApiError(res, `Processing failed (${res.status}).`));
   }
   const result = (await res.json()) as IngestResult;

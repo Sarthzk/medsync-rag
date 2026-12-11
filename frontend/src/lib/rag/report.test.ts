@@ -154,3 +154,25 @@ describe("stripHonorific", () => {
     expect(stripHonorific("Drake Miller")).toBe("Drake Miller");
   });
 });
+
+describe("medications", () => {
+  it("keeps dose and timing from objects and lists names for older readers", () => {
+    const r = sanitizeStructuredReport({
+      medications: [{ name: "Metformin", dose: "500 mg", frequency: "twice a day", timing: "after food", duration: "30 days" }, "Aspirin"],
+    });
+    expect(r.medications).toEqual(["Metformin", "Aspirin"]);
+    expect(r.medication_details[0]).toMatchObject({ dose: "500 mg", timing: "after food" });
+    expect(r.medication_details[1]).toEqual({ name: "Aspirin", dose: "", frequency: "", timing: "", duration: "" });
+  });
+  it("reads an older saved report that has only plain names, and drops repeats and blanks", () => {
+    const r = sanitizeStructuredReport({ medications: ["Metformin", " metformin ", "", 7] });
+    expect(r.medications).toEqual(["Metformin", "7"]);
+  });
+  it("renders details into the text that gets embedded", () => {
+    const md = structuredReportToMarkdown(
+      sanitizeStructuredReport({ medications: [{ name: "Metformin", dose: "500 mg", frequency: "twice a day", duration: "for 30 days" }] }),
+      "x.pdf"
+    );
+    expect(md).toContain("- Metformin: 500 mg, twice a day, for 30 days");
+  });
+});

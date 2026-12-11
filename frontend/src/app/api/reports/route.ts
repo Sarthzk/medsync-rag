@@ -27,10 +27,7 @@ export async function GET(request: Request) {
     (signed.data ?? []).map((s) => [s.path ?? "", s.signedUrl ?? null])
   );
 
-  const reports = (data ?? []).map(({ storage_path, ...rest }) => ({
-    ...rest,
-    url: urlByPath.get(storage_path) ?? null,
-  }));
+  const reports = (data ?? []).map((r) => ({ ...r, url: urlByPath.get(r.storage_path) ?? null }));
   return NextResponse.json({ reports });
 }
 

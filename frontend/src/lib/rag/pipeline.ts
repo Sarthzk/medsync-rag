@@ -2,9 +2,9 @@ import { streamText } from "ai";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { ragConfig } from "./config";
 import { FAITHFULNESS_SYSTEM_PROMPT, failedVerdict, parseVerdict, type FaithfulnessVerdict } from "./faithfulness";
-import { buildMetadataFilter, HYDE_SYSTEM_PROMPT, METADATA_FILTER_SYSTEM_PROMPT } from "./filters";
-import { INTENT_SYSTEM_PROMPT, isPureGreeting, normalizeIntent, type Intent } from "./intent";
+import { isPureGreeting } from "./intent";
 import { complete, embedQuery } from "./llm";
+import { parseRoute, ROUTER_SYSTEM_PROMPT, type Route } from "./router";
 import {
   conversationalPrompt,
   extractSources,
@@ -21,55 +21,26 @@ import {
 /** Server-sent events of a chat answer, in the order the client already understands. */
 export type ChatEvent =
   | { t: string }
+  | { status: string }
   | { sources: string[] }
   | { faithfulness: FaithfulnessVerdict };
 
 const historyBlock = (history: HistoryTurn[]) => `Conversation history:\n${historyToText(history) || "[none]"}\n\n`;
 
-async function classifyIntent(question: string, history: HistoryTurn[]): Promise<Intent> {
+/** One small-model call decides the intent and, for report questions, the metadata filter and HyDE text. */
+async function routeQuestion(question: string, history: HistoryTurn[]): Promise<Route> {
   try {
     const raw = await complete({
       model: ragConfig.routerModel,
-      system: INTENT_SYSTEM_PROMPT,
+      system: ROUTER_SYSTEM_PROMPT,
       prompt: `${historyBlock(history)}Current user query:\n${question.trim()}`,
-      maxOutputTokens: 8,
+      maxOutputTokens: 350,
     });
-    return normalizeIntent(raw);
+    return parseRoute(raw);
   } catch (e) {
     // Retrieval is the safe default: it grounds answers in the user's own reports.
-    console.warn("intent classification failed; defaulting to RETRIEVAL:", e);
-    return "RETRIEVAL";
-  }
-}
-
-async function buildFilter(question: string, history: HistoryTurn[]) {
-  try {
-    const raw = await complete({
-      model: ragConfig.routerModel,
-      system: METADATA_FILTER_SYSTEM_PROMPT,
-      prompt: `${historyBlock(history)}Current user query:\n${question}`,
-      maxOutputTokens: 120,
-    });
-    return buildMetadataFilter(raw);
-  } catch (e) {
-    console.warn("metadata filter extraction failed; skipping pre-filter:", e);
-    return null;
-  }
-}
-
-/** HyDE: embed a plausible report excerpt that would answer the question instead of the question itself. */
-async function buildHydeQuery(question: string, history: HistoryTurn[]): Promise<string> {
-  try {
-    const text = await complete({
-      model: ragConfig.routerModel,
-      system: HYDE_SYSTEM_PROMPT,
-      prompt: `${historyBlock(history)}User query: ${question}`,
-      maxOutputTokens: 220,
-    });
-    return text || question;
-  } catch (e) {
-    console.warn("HyDE generation failed; using the raw query:", e);
-    return question;
+    console.warn("routing failed; defaulting to RETRIEVAL:", e);
+    return { intent: "RETRIEVAL", filter: null, hyde: "" };
   }
 }
 
@@ -87,15 +58,11 @@ async function matchChunks(
   return (data ?? []) as RetrievedChunk[];
 }
 
-async function retrieve(
-  supabase: SupabaseClient,
-  filterPromise: Promise<Record<string, string> | null>,
-  queryPromise: Promise<string>
-): Promise<RetrievedChunk[]> {
-  const [filter, query] = await Promise.all([filterPromise, queryPromise]);
-  const embedding = await embedQuery(query);
-  const chunks = await matchChunks(supabase, embedding, filter);
-  if (!chunks.length && filter) {
+async function retrieve(supabase: SupabaseClient, route: Route, question: string): Promise<RetrievedChunk[]> {
+  // HyDE: embed a plausible report excerpt instead of the question; fall back to the question itself.
+  const embedding = await embedQuery(route.hyde || question);
+  const chunks = await matchChunks(supabase, embedding, route.filter);
+  if (!chunks.length && route.filter) {
     // An over-specific filter (a name spelled differently) should not hide everything.
     return matchChunks(supabase, embedding, null);
   }
@@ -135,8 +102,7 @@ async function* streamAnswer(prompt: Prompt, maxOutputTokens: number): AsyncGene
 
 /**
  * Routes a question to a conversational, general-medical or report-grounded answer and streams
- * the result. Retrieval prep (metadata filter + HyDE) starts before the intent classifier returns
- * so its latency overlaps; its result is dropped for non-retrieval intents.
+ * the result. A single router call picks the path (and the filter and HyDE text for report questions).
  */
 export async function* chatEvents(
   supabase: SupabaseClient,
@@ -149,30 +115,26 @@ export async function* chatEvents(
     return;
   }
 
-  // A bare greeting needs no classifier call and no retrieval prep.
+  // A bare greeting needs no router call and no retrieval.
   if (isPureGreeting(question)) {
     for await (const t of streamAnswer(conversationalPrompt(question, history), ragConfig.maxConversationalTokens)) yield { t };
     return;
   }
 
-  const filterPromise = buildFilter(question, history);
-  const queryPromise = buildHydeQuery(question, history);
-  // Never leave a rejected prep promise unobserved if the intent turns out not to need it.
-  filterPromise.catch(() => {});
-  queryPromise.catch(() => {});
+  yield { status: "Understanding your question" };
+  const route = await routeQuestion(question, history);
 
-  const intent = await classifyIntent(question, history);
-
-  if (intent !== "RETRIEVAL") {
+  if (route.intent !== "RETRIEVAL") {
     const prompt =
-      intent === "CONVERSATIONAL"
+      route.intent === "CONVERSATIONAL"
         ? conversationalPrompt(question, history)
         : generalMedicalPrompt(question, history);
     for await (const t of streamAnswer(prompt, ragConfig.maxConversationalTokens)) yield { t };
     return;
   }
 
-  const chunks = await retrieve(supabase, filterPromise, queryPromise);
+  yield { status: "Searching your reports" };
+  const chunks = await retrieve(supabase, route, question);
   if (!chunks.length) {
     yield { t: NO_REPORT_CONTENT_MESSAGE };
     return;

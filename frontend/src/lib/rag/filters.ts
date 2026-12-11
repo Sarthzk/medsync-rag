@@ -1,21 +1,5 @@
 import { extractJsonObject, normalizeReportDate, toNormToken } from "./report";
 
-export const METADATA_FILTER_SYSTEM_PROMPT = [
-  "Extract optional retrieval filters from the query.",
-  "Return strict JSON with keys: patient_name, report_type, date_scope, report_year_month, report_date.",
-  "- date_scope must be one of: none | last_month | this_month | exact_date | exact_month.",
-  "- report_year_month must be YYYY-MM for exact_month.",
-  "- report_date must be YYYY-MM-DD for exact_date.",
-  "Use empty strings when absent. Output JSON only.",
-].join("\n");
-
-export const HYDE_SYSTEM_PROMPT = [
-  "Write a concise hypothetical medical report excerpt that would answer the user query.",
-  "Do not mention uncertainty or missing context.",
-  "Use clinically meaningful terms likely to appear in lab reports, diagnoses, medications, and assessments.",
-  "Return plain text only.",
-].join("\n");
-
 export const yearMonth = (date: Date): string =>
   `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 
@@ -29,8 +13,11 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
  * Turns the model's filter JSON into a flat {key: value} object matched by JSONB containment
  * against chunk metadata. Returns null when nothing usable was asked for.
  */
-export function buildMetadataFilter(raw: string, now: Date = new Date()): Record<string, string> | null {
-  const parsed = extractJsonObject(raw);
+export function buildMetadataFilter(
+  raw: string | Record<string, unknown>,
+  now: Date = new Date()
+): Record<string, string> | null {
+  const parsed = typeof raw === "string" ? extractJsonObject(raw) : raw;
   const filters: Record<string, string> = {};
 
   const patient = toNormToken(text(parsed.patient_name));

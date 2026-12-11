@@ -2,6 +2,8 @@
 import { apiFetch, readApiError } from "@/lib/api";
 import { Activity, Heart, Moon, Footprints, ArrowUpRight, Plus, X, Trash2 } from "lucide-react";
 import { motion } from "framer-motion";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { useState, useEffect } from "react";
 
 interface VitalLog {
@@ -129,6 +131,11 @@ export default function VitalsPage() {
   const [showLogModal, setShowLogModal] = useState(false);
   const [vitalLogs, setVitalLogs] = useState<VitalLog[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     heart_rate: "",
     sleep_quality: "",
@@ -149,11 +156,14 @@ export default function VitalsPage() {
       }
     } catch (err) {
       console.error("Failed to fetch vital logs:", err);
+    } finally {
+      setLoaded(true);
     }
   };
 
   const handleLogVital = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
     setLoading(true);
 
     try {
@@ -165,7 +175,7 @@ export default function VitalsPage() {
 
       // Ensure at least one value is provided
       if (!isSet(payload.heart_rate) && !isSet(payload.sleep_quality) && !isSet(payload.daily_steps)) {
-        alert("Please enter at least one vital measurement");
+        setFormError("Please enter at least one vital measurement.");
         setLoading(false);
         return;
       }
@@ -185,24 +195,25 @@ export default function VitalsPage() {
       setShowLogModal(false);
     } catch (err) {
       console.error("Error logging vital:", err);
-      alert(err instanceof Error ? err.message : "Failed to log vital");
+      setFormError(err instanceof Error ? err.message : "Failed to log vital");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleDeleteLog = async (id: string) => {
+  const handleDeleteLog = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      const res = await apiFetch(`/api/vitals/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-
-      if (!res.ok) throw new Error("Failed to delete log");
-
-      setVitalLogs(vitalLogs.filter((log) => log.id !== id));
+      const res = await apiFetch(`/api/vitals/${encodeURIComponent(deleteTarget.id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(await readApiError(res, "Failed to delete this entry."));
+      setVitalLogs((logs) => logs.filter((log) => log.id !== deleteTarget.id));
+      setDeleteTarget(null);
     } catch (err) {
-      console.error("Error deleting log:", err);
-      alert("Failed to delete log");
+      setDeleteError(err instanceof Error ? err.message : "Failed to delete this entry.");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -219,12 +230,23 @@ export default function VitalsPage() {
           <p className="text-xs sm:text-sm text-slate-500 mt-2">Log your daily vitals and see how they trend over the week.</p>
         </div>
         <button 
-          onClick={() => setShowLogModal(true)}
+          onClick={() => { setFormError(null); setShowLogModal(true); }}
           className="w-full sm:w-auto bg-white border border-slate-200 text-[#1B4332] px-4 sm:px-6 py-3 rounded-full flex items-center justify-center sm:justify-start gap-2 font-bold hover:bg-slate-50 transition-all shadow-sm text-sm sm:text-base"
         >
           <Plus size={18} /> Log Data
         </button>
       </div>
+
+      {deleteTarget && (
+        <ConfirmDialog
+          title="Delete this entry?"
+          message={<>The vitals logged on <span className="font-semibold">{deleteTarget.label}</span> will be permanently removed.</>}
+          busy={deleting}
+          error={deleteError}
+          onConfirm={handleDeleteLog}
+          onCancel={() => setDeleteTarget(null)}
+        />
+      )}
 
       {/* Log Modal */}
       {showLogModal && (
@@ -255,6 +277,7 @@ export default function VitalsPage() {
                   type="number"
                   min="20"
                   max="250"
+                  step="1"
                   value={formData.heart_rate}
                   onChange={(e) => setFormData({ ...formData, heart_rate: e.target.value })}
                   placeholder="e.g., 72"
@@ -296,6 +319,8 @@ export default function VitalsPage() {
                   className="w-full px-3 sm:px-4 py-3 text-base border border-slate-200 rounded-lg sm:rounded-xl focus:outline-none focus:border-[#1B4332] focus:ring-2 focus:ring-[#1B4332]/20"
                 />
               </div>
+
+              {formError && <p role="alert" className="text-sm text-red-600">{formError}</p>}
 
               <div className="flex gap-3 pt-2 sm:pt-4">
                 <button
@@ -398,7 +423,12 @@ export default function VitalsPage() {
       <div className="bg-white border border-slate-100 rounded-2xl sm:rounded-[2.5rem] p-4 sm:p-6 lg:p-8">
         <h2 className="text-lg sm:text-2xl font-bold text-[#1B4332] mb-4 sm:mb-6">Logged Vitals History</h2>
         
-        {vitalLogs.length > 0 ? (
+        {!loaded ? (
+          <div className="space-y-3">
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : vitalLogs.length > 0 ? (
           <div className="space-y-2 sm:space-y-3">
             {vitalLogs.map((log) => {
               const date = new Date(log.timestamp);
@@ -433,9 +463,10 @@ export default function VitalsPage() {
                     </div>
                   </div>
                   <button
-                    onClick={() => handleDeleteLog(log.id)}
-                    className="ml-2 sm:ml-4 text-slate-400 hover:text-red-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 transition-all shrink-0 p-1"
+                    onClick={() => { setDeleteError(null); setDeleteTarget({ id: log.id, label: `${dateStr} at ${timeStr}` }); }}
+                    className="ml-2 sm:ml-4 text-slate-400 hover:text-red-500 opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 transition-all shrink-0 p-1"
                     title="Delete log"
+                    aria-label={`Delete the entry from ${dateStr} at ${timeStr}`}
                   >
                     <Trash2 size={16} />
                   </button>

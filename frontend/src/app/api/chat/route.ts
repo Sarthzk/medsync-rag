@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     for await (const event of chatEvents(ctx.supabase, question, history ?? [], skip_faithfulness)) {
       if ("t" in event) answer += event.t;
       else if ("sources" in event) sources = event.sources;
-      else faithfulness = event.faithfulness;
+      else if ("faithfulness" in event) faithfulness = event.faithfulness;
     }
   } catch (e) {
     console.error("chat failed:", e);

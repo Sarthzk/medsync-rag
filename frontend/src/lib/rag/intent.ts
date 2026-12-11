@@ -20,15 +20,3 @@ export function normalizeIntent(raw: string): Intent {
   if (token.includes("GENERAL_MEDICAL")) return "GENERAL_MEDICAL";
   return "CONVERSATIONAL";
 }
-
-export const INTENT_SYSTEM_PROMPT = [
-  "Classify the user query intent for a medical assistant.",
-  "Return exactly one token from this set only:",
-  "RETRIEVAL | GENERAL_MEDICAL | CONVERSATIONAL",
-  "",
-  "Definitions:",
-  "- RETRIEVAL: user asks about uploaded reports, their personal diagnosis/results/medications, or asks to extract/compare/report-specific facts.",
-  "- GENERAL_MEDICAL: general health/medical knowledge question not tied to uploaded reports.",
-  "- CONVERSATIONAL: pure greetings, chitchat, non-medical/general assistant talk (with NO substantive question).",
-  "Output only the label.",
-].join("\n");

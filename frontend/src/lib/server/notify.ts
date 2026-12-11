@@ -1,4 +1,4 @@
-import webpush from "web-push";
+import { sendNotification, setVapidDetails } from "web-push";
 
 export type PushSub = { endpoint: string; p256dh: string; auth: string };
 export type PushResult = "sent" | "gone" | "failed";
@@ -10,7 +10,7 @@ export function pushConfigured(): boolean {
   const priv = process.env.VAPID_PRIVATE_KEY;
   if (!pub || !priv) return false;
   if (!vapidReady) {
-    webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:noreply@example.com", pub, priv);
+    setVapidDetails(process.env.VAPID_SUBJECT || "mailto:noreply@example.com", pub, priv);
     vapidReady = true;
   }
   return true;
@@ -19,7 +19,7 @@ export function pushConfigured(): boolean {
 /** Sends one push. "gone" (404/410) means the browser dropped the subscription, so delete it. */
 export async function sendPush(sub: PushSub, payload: { title: string; body: string; url?: string }): Promise<PushResult> {
   try {
-    await webpush.sendNotification(
+    await sendNotification(
       { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       JSON.stringify(payload),
       { TTL: 3600 }

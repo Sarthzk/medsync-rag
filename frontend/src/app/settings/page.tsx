@@ -263,7 +263,7 @@ export default function SettingsPage() {
           <SettingRow 
             icon={<Bell size={20} />}
             title="Health Reminders"
-            desc="Save your preference for checkup and medicine reminders (notifications coming soon)."
+            desc="Master switch for medicine reminders. Set times on the Medications page."
             action={
               <button 
                 onClick={handleNotificationsToggle}

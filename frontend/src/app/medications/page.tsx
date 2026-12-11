@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { AlertCircle, Bell, Loader2, Pill, RefreshCw, ShieldCheck } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase";
+import { NotificationsPanel } from "@/components/health/NotificationsPanel";
 
 type LabResult = {
   name: string;
@@ -39,12 +40,15 @@ type MedicationReminderRow = {
   medication_name: string;
   report_file: string | null;
   reminder_enabled: boolean;
+  times: string[];
 };
 
 type MedicationCard = {
   medicationKey: string;
   medicationName: string;
   reminderEnabled: boolean;
+  /** Local clock times ("08:00") the reminder goes off each day. */
+  times: string[];
   sourceLabel: string;
   reportFile: string | null;
   /** "500 mg · twice a day · after food", empty when the report gave no details. */
@@ -124,7 +128,7 @@ export default function MedicationsPage() {
         apiFetch("/api/reports/latest"),
         supabase
           .from("medication_reminders")
-          .select("medication_key, medication_name, report_file, reminder_enabled")
+          .select("medication_key, medication_name, report_file, reminder_enabled, times")
           .eq("user_id", user.id),
       ]);
 
@@ -161,6 +165,7 @@ export default function MedicationsPage() {
           medicationName:
             reportMedication || savedReminder?.medication_name || medicationKey,
           reminderEnabled: savedReminder?.reminder_enabled ?? false,
+          times: savedReminder?.times ?? [],
           sourceLabel: reportMedication ? "Latest report" : "Saved reminder",
           reportFile: savedReminder?.report_file ?? reportJson.file ?? null,
           details: detailsFor(reportJson.structured_report, medicationKey),
@@ -188,19 +193,15 @@ export default function MedicationsPage() {
     [cards]
   );
 
-  const handleToggleReminder = async (card: MedicationCard) => {
+  /** Saves a card's on/off state and times together; on failure the previous cards come back. */
+  const saveReminder = async (card: MedicationCard, patch: Partial<Pick<MedicationCard, "reminderEnabled" | "times">>) => {
     if (!currentUser) return;
-
-    const nextValue = !card.reminderEnabled;
+    const next = { ...card, ...patch };
+    // Turning a reminder on with no times yet starts it at 08:00 so it can actually fire.
+    if (next.reminderEnabled && next.times.length === 0) next.times = ["08:00"];
     const previousCards = cards;
 
-    setCards((prev) =>
-      prev.map((item) =>
-        item.medicationKey === card.medicationKey
-          ? { ...item, reminderEnabled: nextValue }
-          : item
-      )
-    );
+    setCards((prev) => prev.map((item) => (item.medicationKey === card.medicationKey ? next : item)));
     setIsSavingKey(card.medicationKey);
     setPageError(null);
 
@@ -208,27 +209,25 @@ export default function MedicationsPage() {
       const { error } = await supabase.from("medication_reminders").upsert(
         {
           user_id: currentUser.id,
-          medication_key: card.medicationKey,
-          medication_name: card.medicationName,
-          report_file: reportFile ?? card.reportFile,
-          reminder_enabled: nextValue,
+          medication_key: next.medicationKey,
+          medication_name: next.medicationName,
+          report_file: reportFile ?? next.reportFile,
+          reminder_enabled: next.reminderEnabled,
+          times: next.times,
         },
         { onConflict: "user_id,medication_key" }
       );
-
-      if (error) {
-        throw new Error(error.message || "Failed to save reminder");
-      }
+      if (error) throw new Error(error.message || "Failed to save reminder");
     } catch (error) {
       console.error("Failed to save medication reminder:", error);
       setCards(previousCards);
-      setPageError(
-        "Failed to save reminder. Create the medication_reminders table in Supabase if it does not exist yet."
-      );
+      setPageError("Could not save the reminder. Please try again.");
     } finally {
       setIsSavingKey(null);
     }
   };
+
+  const handleToggleReminder = (card: MedicationCard) => saveReminder(card, { reminderEnabled: !card.reminderEnabled });
 
   if (isLoading) {
     return (
@@ -247,7 +246,7 @@ export default function MedicationsPage() {
         <div className="space-y-2">
           <h1 className="text-4xl font-bold text-[#1B4332] tracking-tight">Medications</h1>
           <p className="text-slate-500 max-w-2xl">
-            Review medications extracted from your latest report and mark the ones you want reminders for. Reminder notifications aren&apos;t sent yet — your choices are saved for when they are.
+            Review medications from your latest report, turn on a reminder, and choose the times each day. Times are in the time zone set on your profile.
           </p>
         </div>
         <button
@@ -277,6 +276,8 @@ export default function MedicationsPage() {
           <p className="text-lg font-bold text-[#1B4332] mt-2">{enabledCount}</p>
         </div>
       </div>
+
+      <NotificationsPanel />
 
       <AnimatePresence>
         {(pageError || storageWarning) && (
@@ -323,7 +324,7 @@ export default function MedicationsPage() {
                   key={card.medicationKey}
                   initial={{ opacity: 0, y: 8 }}
                   animate={{ opacity: 1, y: 0 }}
-                  className="p-6 sm:p-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"
+                  className="p-6 sm:p-8 flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
                 >
                   <div className="flex items-start gap-4">
                     <div className="w-12 h-12 rounded-2xl bg-[#1B4332]/10 text-[#1B4332] flex items-center justify-center shrink-0">
@@ -359,6 +360,42 @@ export default function MedicationsPage() {
                       />
                     </button>
                   </div>
+                  {card.reminderEnabled && (
+                    <div className="sm:basis-full sm:pl-16">
+                      <p className="text-xs font-bold uppercase tracking-widest text-slate-400">Remind me at</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {card.times.map((t, i) => (
+                          <span key={i} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 py-1 pl-3 pr-1">
+                            <input
+                              type="time"
+                              value={t}
+                              aria-label={`Reminder time ${i + 1} for ${card.medicationName}`}
+                              onChange={(e) => e.target.value && saveReminder(card, { times: card.times.map((x, j) => (j === i ? e.target.value : x)) })}
+                              className="bg-transparent text-sm text-[#1B4332] outline-none"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Remove ${t}`}
+                              disabled={card.times.length === 1}
+                              onClick={() => saveReminder(card, { times: card.times.filter((_, j) => j !== i) })}
+                              className="px-2 text-slate-400 hover:text-red-500 disabled:opacity-30"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                        {card.times.length < 6 && (
+                          <button
+                            type="button"
+                            onClick={() => saveReminder(card, { times: [...card.times, "20:00"] })}
+                            className="rounded-full border border-dashed border-slate-300 px-3 py-1 text-sm font-semibold text-[#2D6A4F]"
+                          >
+                            + Add time
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </motion.div>
               ))
             ) : (

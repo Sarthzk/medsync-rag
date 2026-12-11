@@ -113,6 +113,41 @@ try {
 
   const other = await newUser("b");
   check("another user sees none of these reports", (await other.client.from("reports").select("id")).data?.length === 0);
+  // Reminders: which slots count as due, in several time zones, and that a slot is claimed once.
+  const tz = (zone) => admin.from("profiles").update({ timezone: zone }).eq("user_id", u.id);
+  const remind = async (times) => {
+    await admin.from("medication_reminders").delete().eq("user_id", u.id);
+    return admin.from("medication_reminders").insert({ user_id: u.id, medication_key: "metformin", medication_name: "Metformin", reminder_enabled: true, times });
+  };
+  const claim = async (now) => ((await admin.rpc("claim_due_reminders", { p_now: now, p_window: "10 minutes" })).data ?? []).filter((r) => r.user_id === u.id).length;
+  await tz("Asia/Kolkata");
+  check("reminder with a bad time is rejected", !!(await remind(["25:00"])).error);
+  await remind(["08:00"]);
+  check("08:00 IST is due at 02:33 UTC", (await claim("2026-12-13T02:33:00Z")) === 1);
+  check("the same slot is not claimed twice", (await claim("2026-12-13T02:36:00Z")) === 0);
+  await remind(["08:00"]);
+  check("08:00 IST is not due at 03:00 UTC", (await claim("2026-12-13T03:00:00Z")) === 0);
+  await remind(["23:58"]);
+  check("a slot just before local midnight is still claimed after midnight", (await claim("2026-12-13T18:33:00Z")) === 1);
+  await tz("America/New_York");
+  await remind(["08:00"]);
+  check("08:00 New York is 12:00 UTC in summer", (await claim("2026-07-01T12:03:00Z")) === 1);
+  check("08:00 New York is 13:00 UTC in winter", (await claim("2026-01-15T12:03:00Z")) === 0 && (await claim("2026-01-15T13:03:00Z")) === 1);
+  await admin.from("user_settings").update({ notifications_enabled: false }).eq("user_id", u.id);
+  await admin.from("medication_reminders").delete().eq("user_id", u.id);
+  await remind(["08:00"]);
+  check("master switch off sends nothing", (await claim("2026-02-15T13:03:00Z")) === 0);
+  await admin.from("user_settings").update({ notifications_enabled: true }).eq("user_id", u.id);
+  check("a signed-in user cannot claim reminders", !!(await u.client.rpc("claim_due_reminders")).error);
+  check("a user cannot read the delivery log", ((await u.client.from("reminder_deliveries").select("*")).data ?? []).length === 0);
+
+  const sub = { endpoint: "https://push.example.com/abc", keys: { p256dh: "p", auth: "a" } };
+  check("push subscription saves", (await u.api("POST", "/api/push/subscribe", sub)).status === 200);
+  check("push subscription rejects junk", (await u.api("POST", "/api/push/subscribe", { endpoint: "nope" })).status === 422);
+  check("another user cannot see this subscription", ((await other.client.from("push_subscriptions").select("id")).data ?? []).length === 0);
+  check("push subscription removes", (await u.api("DELETE", "/api/push/subscribe", { endpoint: sub.endpoint })).status === 200);
+  check("cron route refuses a missing secret", (await fetch(base + "/api/cron/reminders", { method: "POST" })).status === 401);
+
   check("another user cannot open this chat", (await other.api("GET", `/api/chat/sessions/${chat.session?.id}`)).status === 404);
   check("another user cannot rename this chat", (await other.api("PATCH", `/api/chat/sessions/${chat.session?.id}`, { title: "x" })).status === 404);
   check("rename chat", (await u.api("PATCH", `/api/chat/sessions/${chat.session?.id}`, { title: "Iron tablets" })).json?.title === "Iron tablets");

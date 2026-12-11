@@ -22,6 +22,7 @@ type StructuredReport = {
   report_type: string;
   diagnoses: string[];
   medications: string[];
+  medication_details?: { name: string; dose: string; frequency: string; timing: string; duration: string }[];
   lab_results: LabResult[];
   doctor_notes: string;
 };
@@ -46,6 +47,8 @@ type MedicationCard = {
   reminderEnabled: boolean;
   sourceLabel: string;
   reportFile: string | null;
+  /** "500 mg · twice a day · after food", empty when the report gave no details. */
+  details: string;
 };
 
 const normalizeMedicationKey = (value: string) =>
@@ -64,6 +67,12 @@ const dedupeMedications = (medications: string[]) => {
   }
 
   return result;
+};
+
+const detailsFor = (report: StructuredReport | null, key: string) => {
+  const m = report?.medication_details?.find((d) => normalizeMedicationKey(d.name) === key);
+  if (!m) return "";
+  return [m.dose, m.frequency, m.timing, m.duration && `for ${m.duration.replace(/^for\s+/i, "")}`].filter(Boolean).join(" · ");
 };
 
 const formatDateLabel = (value?: string | number | null) => {
@@ -154,6 +163,7 @@ export default function MedicationsPage() {
           reminderEnabled: savedReminder?.reminder_enabled ?? false,
           sourceLabel: reportMedication ? "Latest report" : "Saved reminder",
           reportFile: savedReminder?.report_file ?? reportJson.file ?? null,
+          details: detailsFor(reportJson.structured_report, medicationKey),
         };
       });
 
@@ -326,6 +336,7 @@ export default function MedicationsPage() {
                           {card.sourceLabel}
                         </span>
                       </div>
+                      {card.details ? <p className="text-sm font-medium text-slate-700 mt-1">{card.details}</p> : null}
                       <p className="text-sm text-slate-500 mt-1">
                         {card.reportFile ? `Source file: ${card.reportFile}` : "Saved reminder will persist with your account."}
                       </p>

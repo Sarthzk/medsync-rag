@@ -11,6 +11,7 @@ import autoTable from "jspdf-autotable";
 type FaithfulnessVerdict = {
   confidence: number | null;
   unsupported_claims: string[];
+  general_info?: string[];
   all_supported: boolean;
   notes: string;
   verification_failed: boolean;
@@ -25,6 +26,7 @@ interface Message {
   status?: "streaming" | "done" | "error";
   errorText?: string;
   faithfulness?: FaithfulnessVerdict;
+  progress?: string;
 }
 
 type HistoryTurn = { user: string; assistant?: string };
@@ -333,6 +335,7 @@ export default function ChatPage() {
           let parsed: {
             t?: string;
             sources?: unknown;
+            status?: string;
             faithfulness?: FaithfulnessVerdict;
             error?: string;
           };
@@ -342,7 +345,9 @@ export default function ChatPage() {
             continue; // Ignore malformed event payloads.
           }
 
-          if (typeof parsed.t === "string") {
+          if (typeof parsed.status === "string") {
+            updateMessage(assistantId, { progress: parsed.status });
+          } else if (typeof parsed.t === "string") {
             fullContent += parsed.t;
             updateMessage(assistantId, { content: fullContent });
           } else if (Array.isArray(parsed.sources)) {
@@ -486,7 +491,7 @@ export default function ChatPage() {
                           {message.role === "assistant" && message.status === "streaming" && !message.content ? (
                             <div className="flex items-center gap-2">
                               <Loader2 size={16} className="animate-spin text-[#2D6A4F]" />
-                              <p className="text-sm text-slate-600">Analyzing your documents...</p>
+                              <p className="text-sm text-slate-600">{message.progress ? `${message.progress}…` : "Analyzing your documents…"}</p>
                             </div>
                           ) : message.role === "assistant" ? (
                             <div className="text-xs sm:text-sm leading-relaxed prose prose-sm max-w-none prose-headings:text-[#1B4332] prose-p:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-1 prose-strong:text-[#1B4332] prose-table:block prose-th:px-2 prose-td:px-2 prose-th:py-1 prose-td:py-1 prose-th:border prose-td:border prose-table:border-collapse prose-table:border-slate-200">
@@ -649,9 +654,13 @@ function FaithfulnessNote({ verdict }: { verdict: FaithfulnessVerdict }) {
     );
   }
   return (
-    <p className="mt-2 text-[10px] sm:text-xs text-emerald-700">
-      ✓ Checked against your reports
-      {typeof verdict.confidence === "number" ? ` (${Math.round(verdict.confidence * 100)}% confidence)` : ""}
-    </p>
+    <div className="mt-2 text-[10px] sm:text-xs">
+      <p className="text-emerald-700">✓ Facts about you match your reports</p>
+      {verdict.general_info && verdict.general_info.length > 0 && (
+        <p className="mt-0.5 text-slate-500">
+          Also includes general medical information that is not from your reports. Ask your doctor to confirm it.
+        </p>
+      )}
+    </div>
   );
 }

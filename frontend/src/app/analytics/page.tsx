@@ -139,9 +139,13 @@ export default function AnalyticsPage() {
                                 </span>
                               ) : null}
                             </div>
-                            <p className="text-sm text-slate-700 mt-1">
-                              {lab.value || "—"} {lab.unit || ""}
-                            </p>
+                            {lab.value ? (
+                              <p className="text-sm text-slate-700 mt-1">
+                                {lab.value} {lab.unit || ""}
+                              </p>
+                            ) : (
+                              <p className="text-xs text-slate-400 italic mt-1">Ordered, no result in this report</p>
+                            )}
                             {lab.reference_range ? (
                               <p className="text-xs text-slate-400 mt-1">Ref: {lab.reference_range}</p>
                             ) : null}

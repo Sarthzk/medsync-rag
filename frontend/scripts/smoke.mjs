@@ -61,8 +61,16 @@ try {
   check("ingest reaches ready", status === "ready", status);
 
   const ask = async (question) => {
+    const t0 = Date.now();
     const r = await fetch(base + "/api/chat/stream", { method: "POST", headers: u.headers, body: JSON.stringify({ question }) });
-    const events = (await r.text()).split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).filter((d) => d !== "[DONE]").map((d) => JSON.parse(d));
+    let raw = "", firstTokenMs = null;
+    for await (const chunk of r.body) {
+      const piece = Buffer.from(chunk).toString();
+      raw += piece;
+      if (firstTokenMs === null && piece.includes('"t":')) firstTokenMs = Date.now() - t0;
+    }
+    console.log(`      first token for "${question}": ${firstTokenMs} ms`);
+    const events = raw.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).filter((d) => d !== "[DONE]").map((d) => JSON.parse(d));
     return { answer: events.map((e) => e.t ?? "").join(""), sources: events.find((e) => e.sources)?.sources, error: events.find((e) => e.error) };
   };
   const chat = await ask("What medication was I prescribed?");

@@ -46,6 +46,10 @@ const toTextList = (value: unknown): string[] =>
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Drops a leading title ("Master Sarthak Mohite" becomes "Sarthak Mohite"); the name itself is left as written. */
+export const stripHonorific = (name: string): string =>
+  name.replace(/^\s*(?:master|mr|mrs|ms|miss|dr|prof|shri|smt|baby)\b\.?\s+/i, "").trim();
+
 export const toNormToken = (value: string): string => (value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 
 const MONTHS = [
@@ -130,7 +134,7 @@ export function sanitizeStructuredReport(parsed: unknown): StructuredReport {
   }
 
   return {
-    patient_name: toText(parsed.patient_name),
+    patient_name: stripHonorific(toText(parsed.patient_name)),
     report_date: normalizeReportDate(toText(parsed.report_date)),
     report_type: toText(parsed.report_type),
     diagnoses: toTextList(parsed.diagnoses),

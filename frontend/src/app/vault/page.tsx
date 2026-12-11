@@ -1,21 +1,28 @@
 "use client";
 import { useState, useEffect, useCallback } from "react";
-import { Upload, FileText, X, Loader2, Trash2, AlertCircle, Eye } from "lucide-react";
+import { Upload, FileText, X, Loader2, Eye, RotateCw, AlertCircle } from "lucide-react";
 import { apiFetch, readApiError } from "@/lib/api";
-import { REPORT_ACCEPT, uploadReport, validateReportFile } from "@/lib/uploadReport";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { REPORT_ACCEPT, retryReport, uploadReport, validateReportFile } from "@/lib/uploadReport";
 
 type VaultRecord = {
   id: string;
   filename: string;
-  status: "pending" | "ready" | "failed";
+  storage_path: string;
+  status: "processing" | "ready" | "failed";
   error: string | null;
   created_at: string;
   url: string | null;
 };
 
+const formatBytes = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
 export default function VaultPage() {
   const [uploading, setUploading] = useState(false);
   const [records, setRecords] = useState<VaultRecord[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [retrying, setRetrying] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [showPopup, setShowPopup] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -41,6 +48,8 @@ export default function VaultPage() {
     } catch (err) {
       console.error("Failed to fetch records:", err);
       setListError(err instanceof Error ? err.message : "Failed to load your records.");
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -63,6 +72,18 @@ export default function VaultPage() {
       setDeleteError(err instanceof Error ? err.message : "Failed to delete file.");
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleRetry = async (record: VaultRecord) => {
+    setRetrying(record.id);
+    try {
+      await retryReport(record.storage_path, record.filename);
+    } catch (err) {
+      console.error("Retry failed:", err);
+    } finally {
+      setRetrying(null);
+      await fetchRecords();
     }
   };
 
@@ -200,47 +221,15 @@ export default function VaultPage() {
         </div>
       )}
 
-      {/* DELETE CONFIRMATION MODAL */}
       {deleteConfirm && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-200 flex items-center justify-center p-4">
-          <div className="bg-white rounded-[2.5rem] p-8 w-full max-w-md border border-slate-100 shadow-2xl">
-            <div className="flex items-center justify-between mb-6">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center">
-                  <AlertCircle size={18} />
-                </div>
-                <h2 className="text-xl font-bold text-[#1B4332]">Delete file?</h2>
-              </div>
-              <button onClick={() => (deleting ? null : setDeleteConfirm(null))}>
-                <X className="text-slate-400" />
-              </button>
-            </div>
-
-            <p className="text-sm text-slate-600 mb-6">
-              This will permanently delete{" "}
-              <span className="font-semibold">{deleteConfirm.filename}</span>.
-            </p>
-            {deleteError && <p className="text-sm text-red-600 mb-4">{deleteError}</p>}
-
-            <div className="flex gap-3">
-              <button
-                onClick={() => { setDeleteConfirm(null); setDeleteError(null); }}
-                disabled={deleting}
-                className="flex-1 py-3 bg-slate-100 text-[#1B4332] rounded-2xl font-bold hover:bg-slate-200 disabled:opacity-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => handleDelete(deleteConfirm)}
-                disabled={deleting}
-                className="flex-1 py-3 bg-red-500 text-white rounded-2xl font-bold hover:bg-red-600 disabled:opacity-50 flex items-center justify-center gap-2"
-              >
-                {deleting ? <Loader2 className="animate-spin" size={16} /> : <Trash2 size={16} />}
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Delete file?"
+          message={<>This will permanently delete <span className="font-semibold">{deleteConfirm.filename}</span>.</>}
+          busy={deleting}
+          error={deleteError}
+          onConfirm={() => handleDelete(deleteConfirm)}
+          onCancel={() => { setDeleteConfirm(null); setDeleteError(null); }}
+        />
       )}
 
       {/* POPUP MODAL */}
@@ -256,7 +245,7 @@ export default function VaultPage() {
                 <span className="font-semibold">File:</span> {selectedFile?.name}
               </p>
               <p className="text-xs text-slate-500 mt-2">
-                Size: {selectedFile?.size && (selectedFile.size / 1024 / 1024).toFixed(2)} MB
+                Size: {selectedFile ? formatBytes(selectedFile.size) : ""}
               </p>
             </div>
             <label className="block mb-6">
@@ -316,14 +305,19 @@ export default function VaultPage() {
           <h2 className="text-xl font-bold text-[#1B4332] mb-6">Archived Records</h2>
           <div className="space-y-4">
             {listError && <p className="text-sm text-red-600">{listError}</p>}
-            {records.length > 0 ? (
+            {!loaded ? (
+              <>
+                <Skeleton />
+                <Skeleton />
+              </>
+            ) : records.length > 0 ? (
               records.map((file) => (
                 <div key={file.id} className="flex items-center justify-between gap-3 p-4 bg-slate-50 rounded-2xl">
                   <div className="flex items-center gap-4 min-w-0">
                     <FileText className="text-[#2D6A4F] shrink-0" />
                     <div className="min-w-0">
                       <span className="block text-sm font-bold text-slate-700 truncate">{file.filename}</span>
-                      {file.status === "pending" && (
+                      {file.status === "processing" && (
                         <span className="text-[10px] font-bold uppercase tracking-widest text-amber-600">Processing</span>
                       )}
                       {file.status === "failed" && (
@@ -334,6 +328,16 @@ export default function VaultPage() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    {file.status === "failed" && (
+                      <button
+                        onClick={() => handleRetry(file)}
+                        disabled={retrying === file.id}
+                        className="px-4 py-2 text-[10px] font-bold text-[#1B4332] border border-slate-200 rounded-full hover:bg-slate-100 transition-all flex items-center gap-2 disabled:opacity-50"
+                      >
+                        {retrying === file.id ? <Loader2 size={14} className="animate-spin" /> : <RotateCw size={14} />}
+                        RETRY
+                      </button>
+                    )}
                     <button
                       onClick={() => setPreviewFile(file)}
                       disabled={!file.url}
@@ -352,7 +356,7 @@ export default function VaultPage() {
                 </div>
               ))
             ) : (
-              <p className="text-slate-400 italic text-sm text-center py-10">No records found.</p>
+              !listError && <p className="text-slate-400 italic text-sm text-center py-10">No records found.</p>
             )}
           </div>
         </div>

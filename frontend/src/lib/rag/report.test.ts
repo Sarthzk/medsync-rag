@@ -4,6 +4,7 @@ import {
   extractJsonObject,
   normalizeReportDate,
   sanitizeStructuredReport,
+  stripHonorific,
   structuredReportMetadata,
   structuredReportToMarkdown,
   toNormToken,
@@ -139,5 +140,17 @@ describe("toNormToken", () => {
   it("lowercases and collapses whitespace", () => {
     expect(toNormToken("  Blood   TEST ")).toBe("blood test");
     expect(toNormToken("")).toBe("");
+  });
+});
+
+describe("stripHonorific", () => {
+  it("drops a leading title but keeps the name", () => {
+    expect(stripHonorific("Master Sarthak Mohite")).toBe("Sarthak Mohite");
+    expect(stripHonorific("Dr. Anita Rao")).toBe("Anita Rao");
+    expect(stripHonorific("MRS SHARMA")).toBe("SHARMA");
+  });
+  it("leaves names that merely start with the same letters", () => {
+    expect(stripHonorific("Mrinal Sen")).toBe("Mrinal Sen");
+    expect(stripHonorific("Drake Miller")).toBe("Drake Miller");
   });
 });

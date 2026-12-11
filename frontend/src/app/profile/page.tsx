@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { Calendar, Check, Droplets, KeyRound, Loader2, Shield, User } from "lucide-react";
+import { modernTimeZone, modernTimeZones } from "@/lib/timezones";
 import { createClient } from "@/lib/supabase";
 
 const BLOOD_TYPES = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-"];
@@ -24,7 +25,7 @@ export default function ProfilePage() {
   const supabase = useMemo(() => createClient(), []);
   const timeZones = useMemo(() => {
     const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-    return zones.length ? zones : ["Asia/Kolkata", "UTC"];
+    return zones.length ? modernTimeZones(zones) : ["Asia/Kolkata", "UTC"];
   }, []);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -71,7 +72,7 @@ export default function ProfilePage() {
       );
       setFullName(profile?.full_name ?? (user.user_metadata?.full_name as string | undefined) ?? "");
       setBloodType(profile?.blood_type ?? "");
-      setTimezone(profile?.timezone ?? "Asia/Kolkata");
+      setTimezone(modernTimeZone(profile?.timezone ?? "Asia/Kolkata"));
       setIsLoading(false);
     })();
     return () => {

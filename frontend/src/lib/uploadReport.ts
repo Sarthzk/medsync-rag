@@ -93,13 +93,27 @@ export async function uploadReport(original: File, displayName: string = origina
     .upload(storagePath, file, { contentType: CONTENT_TYPES[ext], upsert: false });
   if (uploadError) throw new Error(`Upload failed: ${uploadError.message}`);
 
+  return registerAndWait(supabase, storagePath, filename);
+}
+
+/** Re-runs processing for a file that is already in storage (used by "Retry" on a failed report). */
+export function retryReport(storagePath: string, filename: string): Promise<IngestResult> {
+  return registerAndWait(createClient(), storagePath, filename, false);
+}
+
+async function registerAndWait(
+  supabase: ReturnType<typeof createClient>,
+  storagePath: string,
+  filename: string,
+  removeFileOnError = true
+): Promise<IngestResult> {
   const res = await apiJson("/api/reports/ingest", "POST", {
     storage_path: storagePath,
     filename,
   });
   if (!res.ok) {
     // Nothing registered the file, so remove it instead of leaving an orphan in storage.
-    await supabase.storage.from("reports").remove([storagePath]);
+    if (removeFileOnError) await supabase.storage.from("reports").remove([storagePath]);
     throw new Error(await readApiError(res, `Processing failed (${res.status}).`));
   }
   const result = (await res.json()) as IngestResult;

@@ -83,14 +83,14 @@ export function SessionList({ sessions, loaded, activeId, disabled, onNew, onOpe
                   <button
                     aria-label={`Rename ${s.title}`}
                     onClick={() => { setDraft(s.title); setEditingId(s.id); }}
-                    className="p-1.5 text-slate-400 opacity-0 hover:text-[#1B4332] focus:opacity-100 group-hover:opacity-100"
+                    className="p-2.5 lg:p-1.5 text-slate-400 lg:opacity-0 hover:text-[#1B4332] focus:opacity-100 group-hover:opacity-100"
                   >
                     <Pencil size={14} />
                   </button>
                   <button
                     aria-label={`Delete ${s.title}`}
                     onClick={() => onDelete(s)}
-                    className="mr-1 p-1.5 text-slate-400 opacity-0 hover:text-red-500 focus:opacity-100 group-hover:opacity-100"
+                    className="mr-1 p-2.5 lg:p-1.5 text-slate-400 lg:opacity-0 hover:text-red-500 focus:opacity-100 group-hover:opacity-100"
                   >
                     <Trash2 size={14} />
                   </button>

@@ -28,7 +28,7 @@ describe("safeNext", () => {
 
 describe("isPublicPath", () => {
   it("allows the auth pages and the callback", () => {
-    for (const p of ["/login", "/signup", "/forgot-password", "/reset-password", "/auth/callback"]) {
+    for (const p of ["/login", "/signup", "/forgot-password", "/reset-password", "/offline", "/auth/callback"]) {
       expect(isPublicPath(p)).toBe(true);
     }
   });

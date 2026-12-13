@@ -1,5 +1,5 @@
 /** Pages reachable without a session. `/auth/*` holds the email-link callback. */
-const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password"];
+const PUBLIC_PATHS = ["/login", "/signup", "/forgot-password", "/reset-password", "/offline"];
 
 /** Pages a signed-in user has no reason to see (they are sent to the app instead). */
 const GUEST_ONLY_PATHS = ["/login", "/signup"];

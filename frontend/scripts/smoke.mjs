@@ -82,6 +82,12 @@ try {
   check("saved chat keeps all four messages in order", saved?.messages?.map((m) => m.role).join() === "user,assistant,user,assistant", JSON.stringify(saved?.messages?.map((m) => m.role)));
   check("chat list shows the chat", (await u.api("GET", "/api/chat/sessions")).json?.sessions?.length === 1);
   check("greeting answers", (await ask("hello")).answer.length > 0);
+  // The search must see only this user's chunks even with other users' data present.
+  const { data: mine } = await u.client.rpc("match_report_chunks", { query_embedding: Array(1536).fill(0.01), match_count: 5, p_filter: {} });
+  check("vector search returns the caller's chunks", (mine ?? []).length > 0);
+  const other = await newUser("b");
+  check("another user's vector search finds none of them", ((await other.client.rpc("match_report_chunks", { query_embedding: Array(1536).fill(0.01), match_count: 5, p_filter: {} })).data ?? []).length === 0);
+
 
   // Trends and report picking, using two ready reports written directly (no model call).
   const seed = (name, date, value) => admin.from("reports").insert({
@@ -111,7 +117,12 @@ try {
   check("quota allows 2 then denies once", denied[2]?.length === 1 && denied[2][0].allowed === false, JSON.stringify(denied));
   check("anonymous cannot call consume_quota", !!(await anonClient().rpc("consume_quota", { p_kind: "chat", p_limit: 2 })).error);
 
-  const other = await newUser("b");
+  check("health endpoint is up", (await (await fetch(base + "/api/health")).json()).ok === true);
+  check("security headers are sent", (await fetch(base + "/login")).headers.get("content-security-policy")?.includes("frame-ancestors 'none'") === true);
+  check("a signed-in user cannot call the global budget", !!(await u.client.rpc("consume_global_quota", { p_kind: "chat", p_limit: 5 })).error);
+  const budget = (await admin.rpc("consume_global_quota", { p_kind: "ingest", p_limit: 1000000 })).data;
+  check("service role can count against the global budget", budget === true, String(budget));
+
   check("another user sees none of these reports", (await other.client.from("reports").select("id")).data?.length === 0);
   // Reminders: which slots count as due, in several time zones, and that a slot is claimed once.
   const tz = (zone) => admin.from("profiles").update({ timezone: zone }).eq("user_id", u.id);

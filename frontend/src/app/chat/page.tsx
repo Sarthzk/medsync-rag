@@ -588,6 +588,9 @@ export default function ChatPage() {
         <div className="flex-1 flex flex-col overflow-hidden">
           <div
             ref={messagesContainerRef}
+            role="log"
+            aria-live="polite"
+            aria-label="Conversation"
             onScroll={handleMessagesScroll}
             className="flex-1 overflow-y-auto p-3 sm:p-4 lg:p-6 space-y-3 sm:space-y-4"
           >

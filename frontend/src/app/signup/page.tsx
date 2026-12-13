@@ -1,4 +1,5 @@
 "use client";
+import Captcha, { captchaEnabled } from "@/components/auth/Captcha";
 import { motion } from "framer-motion";
 import { User, Mail, Lock, Droplets, ArrowRight, ShieldCheck, Heart, Loader2 } from "lucide-react";
 import Link from "next/link";
@@ -18,6 +19,8 @@ export default function SignUpPage() {
     () => false
   );
   const supabase = createClient();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaTick, setCaptchaTick] = useState(0);
 
   const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -36,12 +39,18 @@ export default function SignUpPage() {
       return;
     }
 
+    // Tokens are single use: take this one and ask the widget for a fresh one.
+    const captcha = captchaToken ?? undefined;
+    setCaptchaToken(null);
+    setCaptchaTick((n) => n + 1);
+
     try {
       // Sign up the user with Supabase
       const { data, error: signUpError } = await supabase.auth.signUp({
         email,
         password,
         options: {
+          captchaToken: captcha,
           emailRedirectTo: `${window.location.origin}/auth/callback`,
           data: {
             full_name: name,
@@ -150,7 +159,8 @@ export default function SignUpPage() {
                </div>
             </div>
 
-            <button type="submit" disabled={isLoading} className="w-full bg-[#1B4332] text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-all shadow-xl shadow-green-900/10 group disabled:opacity-70 disabled:cursor-not-allowed">
+            <Captcha onToken={setCaptchaToken} resetKey={captchaTick} />
+            <button type="submit" disabled={isLoading || (captchaEnabled && !captchaToken)} className="w-full bg-[#1B4332] text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-all shadow-xl shadow-green-900/10 group disabled:opacity-70 disabled:cursor-not-allowed">
               {isLoading ? (
                 <>
                   <Loader2 size={18} className="animate-spin" />

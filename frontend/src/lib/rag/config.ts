@@ -16,4 +16,13 @@ export const ragConfig = {
 /** Per-user daily limits (enforced by the consume_quota RPC). Kept low: signup is open, so total spend is limit x accounts. */
 export const DAILY_LIMITS = { chat: 30, ingest: 5 } as const;
 
+/**
+ * Whole-app daily ceiling on AI calls (all users together), so open signup cannot drain the OpenAI key.
+ * Roughly $5 to $15 a day at the defaults with gpt-4o-mini; raise with GLOBAL_DAILY_CHAT / GLOBAL_DAILY_INGEST.
+ */
+export const globalDailyLimit = (kind: "chat" | "ingest"): number => {
+  const fromEnv = Number(kind === "chat" ? process.env.GLOBAL_DAILY_CHAT : process.env.GLOBAL_DAILY_INGEST);
+  return Number.isInteger(fromEnv) && fromEnv > 0 ? fromEnv : kind === "chat" ? 2000 : 200;
+};
+
 export const ALLOWED_EXTENSIONS = [".png", ".jpg", ".jpeg", ".pdf"] as const;

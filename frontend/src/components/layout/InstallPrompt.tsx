@@ -23,7 +23,7 @@ export default function InstallPrompt() {
     };
     window.addEventListener("beforeinstallprompt", onPrompt);
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
-  }, []);
+  }, [eligible]);
 
   if (!event && !iosHint) return null;
   const dismiss = () => {

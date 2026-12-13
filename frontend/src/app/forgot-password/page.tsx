@@ -1,4 +1,5 @@
 "use client";
+import Captcha, { captchaEnabled } from "@/components/auth/Captcha";
 import { ArrowRight, Loader2, Mail } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
@@ -10,6 +11,8 @@ export default function ForgotPasswordPage() {
   const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const supabase = createClient();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaTick, setCaptchaTick] = useState(0);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -23,7 +26,13 @@ export default function ForgotPasswordPage() {
       return;
     }
 
+    // Tokens are single use: take this one and ask the widget for a fresh one.
+    const captcha = captchaToken ?? undefined;
+    setCaptchaToken(null);
+    setCaptchaTick((n) => n + 1);
+
     const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
+      captchaToken: captcha,
       redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
     });
     setIsLoading(false);
@@ -70,7 +79,8 @@ export default function ForgotPasswordPage() {
               <input required name="email" type="email" placeholder="name@example.com" className="w-full bg-slate-50 border border-slate-100 rounded-2xl py-4 pl-12 pr-4 outline-none focus:border-[#FFB4A2] text-sm font-medium" />
             </div>
           </div>
-          <button type="submit" disabled={isLoading} className="w-full bg-[#1B4332] text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-all shadow-xl shadow-green-900/10 group disabled:opacity-70 disabled:cursor-not-allowed">
+          <Captcha onToken={setCaptchaToken} resetKey={captchaTick} />
+            <button type="submit" disabled={isLoading || (captchaEnabled && !captchaToken)} className="w-full bg-[#1B4332] text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-all shadow-xl shadow-green-900/10 group disabled:opacity-70 disabled:cursor-not-allowed">
             {isLoading ? (
               <>
                 <Loader2 size={18} className="animate-spin" /> Sending...

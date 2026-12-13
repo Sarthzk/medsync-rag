@@ -49,6 +49,28 @@ One-time setup after deploying:
 
 On iPhone, push works only after the app is added to the Home Screen.
 
+## Limits, safety and when to upgrade
+
+Built to run on free tiers and to grow by changing settings, not code.
+
+- **Spend cap:** each user gets 30 questions and 5 uploads a day, and the whole app shares a daily budget (default 2000 questions, 200 uploads; set `GLOBAL_DAILY_CHAT` / `GLOBAL_DAILY_INGEST`). Past it, users see a "very busy today" message and the OpenAI key stops being spent. Also set a monthly hard limit on the OpenAI key itself.
+- **Bots:** signup is open, so turn on CAPTCHA: create a Cloudflare Turnstile widget, set `NEXT_PUBLIC_TURNSTILE_SITE_KEY` on Vercel, and add the secret in Supabase (Authentication, Attack Protection). The forms ask for the check only when the site key is set.
+- **Search:** answers search only the asking user's own chunks, exactly, so results stay correct no matter how many users there are. Fine up to roughly 50k chunks per user.
+- **Headers:** a Content-Security-Policy, HSTS, frame blocking and a locked-down Permissions-Policy are sent on every page (`frontend/next.config.ts`).
+- **Uptime:** point a free monitor (for example UptimeRobot) at `/api/health`; it answers 200 only when the database is reachable.
+
+| Free-tier ceiling | What happens | Upgrade when |
+| --- | --- | --- |
+| Supabase 500 MB database | writes fail when full | database passes about 400 MB (mostly report text and chunks) |
+| Supabase 1 GB storage | uploads fail when full | storage passes about 800 MB |
+| Supabase 50k monthly active users | signups blocked | about 40k monthly users |
+| Supabase pauses after 7 idle days | app goes down | the daily keep-alive covers this; a paid plan removes it |
+| Vercel Hobby functions (5 min, shared limits) | very large PDFs can time out | uploads regularly take over 2 minutes: move ingest to a queue (Vercel Queues) |
+| Brevo 300 emails a day | reminder emails stop | email reminders approach 250 a day (the app stops at 250) |
+| OpenAI spend | daily budget refuses new questions | you raise the budget on purpose |
+
+Not built: browser end-to-end tests (Playwright) and a k6 load test. The `npm run smoke` script covers the main flows against the real database, but nothing here has been load tested.
+
 ## Security and limits
 
 - Row Level Security on every table; route handlers query as the signed-in user, and the service-role key is used only for account deletion.

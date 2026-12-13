@@ -1,8 +1,11 @@
 "use client";
 import { apiFetch } from "@/lib/api";
 import { motion, AnimatePresence } from "framer-motion";
-import { FileText, AlertCircle, Loader2 } from "lucide-react";
+import { FileText, AlertCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { TrendChart } from "@/components/health/TrendChart";
+import type { Trend } from "@/lib/rag/labs";
 
 type LabResult = {
   name: string;
@@ -18,6 +21,7 @@ type StructuredReport = {
   report_type: string;
   diagnoses: string[];
   medications: string[];
+  medication_details?: { name: string; dose: string; frequency: string; timing: string; duration: string }[];
   lab_results: LabResult[];
   doctor_notes: string;
 };
@@ -29,23 +33,40 @@ type LatestReportResponse = {
   structured_report: StructuredReport | null;
 };
 
+type ReportOption = { id: string; filename: string; created_at: string; status: string };
+
 export default function AnalyticsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [data, setData] = useState<LatestReportResponse | null>(null);
+  const [options, setOptions] = useState<ReportOption[]>([]);
+  const [selected, setSelected] = useState<string>("");
+  const [trends, setTrends] = useState<Trend[]>([]);
+
+  const load = async (id?: string) => {
+    setIsLoading(true);
+    try {
+      const res = await apiFetch(id ? `/api/reports/latest?id=${encodeURIComponent(id)}` : "/api/reports/latest");
+      const json = (await res.json()) as LatestReportResponse & { report_id?: string };
+      setData(json);
+      if (json.report_id) setSelected(json.report_id);
+    } catch {
+      setData({ error: "Failed to load the report.", structured_report: null });
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await apiFetch("/api/reports/latest");
-        const json = (await res.json()) as LatestReportResponse;
-        setData(json);
-      } catch {
-        setData({ error: "Failed to load latest report.", structured_report: null });
-      } finally {
-        setIsLoading(false);
-      }
-    };
     load();
+    // The picker and trends are extras: a failure here leaves the report itself working.
+    apiFetch("/api/reports")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { reports: ReportOption[] } | null) => j && setOptions(j.reports.filter((r) => r.status === "ready")))
+      .catch(() => {});
+    apiFetch("/api/reports/trends")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { trends: Trend[] } | null) => j && setTrends(j.trends))
+      .catch(() => {});
   }, []);
 
   const report = data?.structured_report ?? null;
@@ -60,12 +81,30 @@ export default function AnalyticsPage() {
           exit={{ opacity: 0 }}
           className="space-y-8"
         >
-          <h1 className="text-4xl font-bold text-[#1B4332]">Health Overview</h1>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <h1 className="text-4xl font-bold text-[#1B4332]">Health Overview</h1>
+            {options.length > 1 && (
+              <label className="text-xs font-bold uppercase tracking-widest text-slate-400">
+                Report
+                <select
+                  value={selected}
+                  onChange={(e) => { setSelected(e.target.value); load(e.target.value); }}
+                  className="mt-1 block max-w-full rounded-2xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium normal-case tracking-normal text-[#1B4332]"
+                >
+                  {options.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.filename} · {new Date(o.created_at).toLocaleDateString()}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
 
           {isLoading ? (
-            <div className="bg-white rounded-[2.5rem] border border-slate-100 p-10 flex items-center gap-3 text-slate-500">
-              <Loader2 className="animate-spin" size={18} />
-              Loading latest report…
+            <div className="space-y-4" aria-busy="true">
+              <Skeleton className="h-24 w-full" />
+              <Skeleton className="h-64 w-full" />
             </div>
           ) : data?.structured_report ? (
             <>
@@ -114,9 +153,14 @@ export default function AnalyticsPage() {
                     <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">Medications</h2>
                     {report?.medications?.length ? (
                       <ul className="space-y-2">
-                        {report.medications.map((m) => (
-                          <li key={m} className="text-sm text-slate-700 font-medium bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3">
-                            {m}
+                        {(report.medication_details?.length ? report.medication_details : report.medications.map((name) => ({ name, dose: "", frequency: "", timing: "", duration: "" }))).map((m) => (
+                          <li key={m.name} className="text-sm text-slate-700 font-medium bg-slate-50 border border-slate-100 rounded-2xl px-4 py-3">
+                            {m.name}
+                            {[m.dose, m.frequency, m.timing, m.duration].some(Boolean) ? (
+                              <span className="block text-xs font-normal text-slate-500 mt-0.5">
+                                {[m.dose, m.frequency, m.timing, m.duration && `for ${m.duration.replace(/^for\s+/i, "")}`].filter(Boolean).join(" · ")}
+                              </span>
+                            ) : null}
                           </li>
                         ))}
                       </ul>
@@ -160,6 +204,15 @@ export default function AnalyticsPage() {
                     )}
                   </section>
                 </div>
+
+                {trends.length > 0 ? (
+                  <section className="pt-2 space-y-3">
+                    <h2 className="text-xs font-bold uppercase tracking-widest text-slate-400">Trends across your reports</h2>
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                      {trends.slice(0, 12).map((t) => <TrendChart key={t.name} trend={t} />)}
+                    </div>
+                  </section>
+                ) : null}
 
                 {report?.doctor_notes ? (
                   <section className="pt-2">

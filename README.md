@@ -38,6 +38,17 @@ npm run dev                  # http://localhost:3000
 
 Apply the SQL files in `supabase/migrations/` (in order) to your Supabase project. In Supabase set Authentication → Providers → Email on, and keep a CAPTCHA enabled under Attack Protection because signup is open. Deploy by importing the repo into Vercel with root directory `frontend` and the same environment variables.
 
+## Medicine reminders
+
+Pick times for each medicine on the Medications page. A Supabase `pg_cron` job calls `/api/cron/reminders` every 5 minutes; each due slot is claimed once (`claim_due_reminders`) and sent as a web push to the user's devices, or by email (Brevo) when no push got through. Email is capped at 250 a day to stay under Brevo's free 300, and every email has an opt-out link.
+
+One-time setup after deploying:
+
+1. Set `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET` and `NEXT_PUBLIC_APP_URL` on Vercel (see `frontend/.env.example`). Add `BREVO_API_KEY` and `BREVO_SENDER_EMAIL` for the email fallback.
+2. Run `supabase/reminders-schedule.sql` in the Supabase SQL editor (fill in the app URL and the same `CRON_SECRET`).
+
+On iPhone, push works only after the app is added to the Home Screen.
+
 ## Security and limits
 
 - Row Level Security on every table; route handlers query as the signed-in user, and the service-role key is used only for account deletion.

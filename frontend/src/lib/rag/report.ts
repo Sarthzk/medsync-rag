@@ -11,12 +11,22 @@ export type LabResult = {
   flag: string;
 };
 
+export type Medication = {
+  name: string;
+  dose: string;
+  frequency: string;
+  timing: string;
+  duration: string;
+};
+
 export type StructuredReport = {
   patient_name: string;
   report_date: string;
   report_type: string;
   diagnoses: string[];
+  /** Names only, kept for older readers; `medication_details` has the same drugs with dose and timing. */
   medications: string[];
+  medication_details: Medication[];
   lab_results: LabResult[];
   doctor_notes: string;
   raw_text: string;
@@ -28,6 +38,7 @@ export const defaultStructuredReport = (): StructuredReport => ({
   report_type: "",
   diagnoses: [],
   medications: [],
+  medication_details: [],
   lab_results: [],
   doctor_notes: "",
   raw_text: "",
@@ -45,6 +56,29 @@ const toTextList = (value: unknown): string[] =>
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Medications from model output or an older saved report: a plain name, or an object with dose and timing. */
+export function toMedications(value: unknown): Medication[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: Medication[] = [];
+  for (const item of value) {
+    const med: Medication = isRecord(item)
+      ? { name: toText(item.name), dose: toText(item.dose), frequency: toText(item.frequency), timing: toText(item.timing), duration: toText(item.duration) }
+      : { name: toText(item), dose: "", frequency: "", timing: "", duration: "" };
+    const key = toNormToken(med.name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(med);
+  }
+  return out;
+}
+
+/** "Name: 500 mg, twice a day, after food, for 5 days" for display and embedding. */
+export const medicationLine = (m: Medication): string => {
+  const details = [m.dose, m.frequency, m.timing, m.duration && `for ${m.duration.replace(/^for\s+/i, "")}`].filter(Boolean);
+  return details.length ? `${m.name}: ${details.join(", ")}` : m.name;
+};
 
 /** Drops a leading title ("Master Sarthak Mohite" becomes "Sarthak Mohite"); the name itself is left as written. */
 export const stripHonorific = (name: string): string =>
@@ -133,12 +167,16 @@ export function sanitizeStructuredReport(parsed: unknown): StructuredReport {
     }
   }
 
+  // Older rows have `medications` as strings and no details; new ones carry objects.
+  const medication_details = toMedications(parsed.medication_details ?? parsed.medications);
+
   return {
     patient_name: stripHonorific(toText(parsed.patient_name)),
     report_date: normalizeReportDate(toText(parsed.report_date)),
     report_type: toText(parsed.report_type),
     diagnoses: toTextList(parsed.diagnoses),
-    medications: toTextList(parsed.medications),
+    medications: medication_details.map((m) => m.name),
+    medication_details,
     lab_results: labs,
     doctor_notes: toText(parsed.doctor_notes),
     raw_text: toText(parsed.raw_text),
@@ -182,7 +220,7 @@ export function structuredReportToMarkdown(report: StructuredReport, source: str
     lines.push(`## ${title}`, ...clean.map((item) => `- ${item}`), "");
   };
   bulletSection("Diagnoses", report.diagnoses);
-  bulletSection("Medications", report.medications);
+  bulletSection("Medications", (report.medication_details ?? []).length ? report.medication_details.map(medicationLine) : report.medications);
 
   if (report.lab_results?.length) {
     lines.push(

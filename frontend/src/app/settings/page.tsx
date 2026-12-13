@@ -126,6 +126,18 @@ export default function SettingsPage() {
         reports?: Array<{ filename: string; status: string; created_at: string }>;
       };
 
+      // Chats: the list, then each chat's messages (the list is capped at 100 chats).
+      const chatList = await apiFetch("/api/chat/sessions");
+      const chats = chatList.ok
+        ? await Promise.all(
+            ((await chatList.json()) as { sessions: { id: string; title: string }[] }).sessions.map(async ({ id, title }) => {
+              const r = await apiFetch(`/api/chat/sessions/${encodeURIComponent(id)}`);
+              const messages = r.ok ? ((await r.json()) as { messages: { role: string; content: string; created_at: string }[] }).messages : [];
+              return { title, messages: messages.map(({ role, content, created_at }) => ({ role, content, created_at })) };
+            })
+          )
+        : [];
+
       const exportData = {
         exportDate: new Date().toISOString(),
         user: {
@@ -134,6 +146,7 @@ export default function SettingsPage() {
         },
         settings: settings,
         uploadedFiles: (reports || []).map(({ filename, status, created_at }) => ({ filename, status, created_at })),
+        chats,
       };
 
       // Create and download JSON file
@@ -229,7 +242,7 @@ export default function SettingsPage() {
           <SettingRow 
             icon={<Database size={20} />}
             title="Data Export"
-            desc="Download your account details, settings and a list of your uploaded reports as JSON."
+            desc="Download your account details, settings, a list of your uploaded reports and your chats as JSON."
             action={
               <button 
                 onClick={handleDataExport}
@@ -250,7 +263,7 @@ export default function SettingsPage() {
           <SettingRow 
             icon={<Bell size={20} />}
             title="Health Reminders"
-            desc="Save your preference for checkup and medicine reminders (notifications coming soon)."
+            desc="Master switch for medicine reminders. Set times on the Medications page."
             action={
               <button 
                 onClick={handleNotificationsToggle}

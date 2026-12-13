@@ -7,6 +7,7 @@ import Sidebar from "./Sidebar";
 import { createClient } from "@/lib/supabase";
 import { isPublicPath } from "@/lib/authPaths";
 import Footer from "./Footer";
+import InstallPrompt from "./InstallPrompt";
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -158,8 +159,11 @@ export default function ClientLayout({ children }: { children: React.ReactNode }
         </div>
       )}
       
+      {!isAuthPage && <InstallPrompt />}
+
       <div className={`min-h-screen flex flex-col ${!isAuthPage ? "lg:pl-72" : ""}`}>
-        <main className="flex-1 w-full">
+        {/* On phones the fixed menu button sits top-left; chat lays out its own header around it. */}
+        <main className={`flex-1 w-full ${!isAuthPage && pathname !== "/chat" ? "pt-14 lg:pt-0" : ""}`}>
           {children}
         </main>
         {!hideFooter && <Footer />}

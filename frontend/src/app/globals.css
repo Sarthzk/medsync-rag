@@ -9,3 +9,12 @@ body {
   background-color: var(--background);
   color: var(--foreground);
 }
+
+/* iPhones zoom the page when a field under 16px is focused; keep phone inputs at 16px. */
+@media (max-width: 639px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}

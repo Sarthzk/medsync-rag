@@ -34,20 +34,21 @@ export function pairTurns(messages: Pick<MessageRow, "role" | "content">[]): His
 }
 
 export async function createSession(supabase: SupabaseClient, userId: string, question: string): Promise<SessionRow> {
-  const { data, error } = await supabase
-    .from("chat_sessions")
-    .insert({ user_id: userId, title: titleFrom(question) })
-    .select("id, title, updated_at")
-    .single();
+  // Best effort: a failed or early prune only leaves an extra chat or so until the next one.
+  const [{ data, error }, { data: old }] = await Promise.all([
+    supabase
+      .from("chat_sessions")
+      .insert({ user_id: userId, title: titleFrom(question) })
+      .select("id, title, updated_at")
+      .single(),
+    supabase
+      .from("chat_sessions")
+      .select("id")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false })
+      .range(MAX_SESSIONS, MAX_SESSIONS + 49),
+  ]);
   if (error || !data) throw new Error(`Could not create chat: ${error?.message}`);
-
-  // Best effort: a failed prune only leaves a few extra chats until the next one.
-  const { data: old } = await supabase
-    .from("chat_sessions")
-    .select("id")
-    .eq("user_id", userId)
-    .order("updated_at", { ascending: false })
-    .range(MAX_SESSIONS, MAX_SESSIONS + 49);
   if (old?.length) await supabase.from("chat_sessions").delete().in("id", old.map((s) => s.id));
   return data;
 }
@@ -67,7 +68,8 @@ export async function loadHistory(supabase: SupabaseClient, sessionId: string): 
     .eq("session_id", sessionId)
     .order("created_at", { ascending: false })
     .limit(HISTORY_MESSAGES);
-  if (error) throw new Error(error.message);
+  // 22P02 = not a valid uuid; getSession, which runs alongside, reports it as not found.
+  if (error && error.code !== "22P02") throw new Error(error.message);
   return pairTurns((data ?? []).reverse() as Pick<MessageRow, "role" | "content">[]);
 }
 
@@ -75,15 +77,17 @@ export async function saveMessage(
   supabase: SupabaseClient,
   m: { sessionId: string; userId: string; role: "user" | "assistant"; content: string; sources?: string[]; faithfulness?: unknown }
 ): Promise<void> {
-  const { error } = await supabase.from("chat_messages").insert({
-    session_id: m.sessionId,
-    user_id: m.userId,
-    role: m.role,
-    content: m.content.slice(0, 20000),
-    sources: m.sources?.length ? m.sources : null,
-    faithfulness: m.faithfulness ?? null,
-  });
+  const [{ error }] = await Promise.all([
+    supabase.from("chat_messages").insert({
+      session_id: m.sessionId,
+      user_id: m.userId,
+      role: m.role,
+      content: m.content.slice(0, 20000),
+      sources: m.sources?.length ? m.sources : null,
+      faithfulness: m.faithfulness ?? null,
+    }),
+    // Bump the chat to the top of the list.
+    supabase.from("chat_sessions").update({ updated_at: new Date().toISOString() }).eq("id", m.sessionId),
+  ]);
   if (error) throw new Error(`Could not save message: ${error.message}`);
-  // Bump the chat to the top of the list.
-  await supabase.from("chat_sessions").update({ updated_at: new Date().toISOString() }).eq("id", m.sessionId);
 }

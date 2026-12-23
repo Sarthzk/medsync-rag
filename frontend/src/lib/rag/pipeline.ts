@@ -27,20 +27,20 @@ export type ChatEvent =
 
 const historyBlock = (history: HistoryTurn[]) => `Conversation history:\n${historyToText(history) || "[none]"}\n\n`;
 
-/** One small-model call decides the intent and, for report questions, the metadata filter and HyDE text. */
+/** One small-model call decides the intent and, for report questions, the metadata filter. */
 async function routeQuestion(question: string, history: HistoryTurn[]): Promise<Route> {
   try {
     const raw = await complete({
       model: ragConfig.routerModel,
       system: ROUTER_SYSTEM_PROMPT,
       prompt: `${historyBlock(history)}Current user query:\n${question.trim()}`,
-      maxOutputTokens: 350,
+      maxOutputTokens: 150,
     });
     return parseRoute(raw);
   } catch (e) {
     // Retrieval is the safe default: it grounds answers in the user's own reports.
     console.warn("routing failed; defaulting to RETRIEVAL:", e);
-    return { intent: "RETRIEVAL", filter: null, hyde: "" };
+    return { intent: "RETRIEVAL", filter: null };
   }
 }
 
@@ -58,15 +58,12 @@ async function matchChunks(
   return (data ?? []) as RetrievedChunk[];
 }
 
-async function retrieve(supabase: SupabaseClient, route: Route, question: string): Promise<RetrievedChunk[]> {
-  // HyDE: embed a plausible report excerpt instead of the question; fall back to the question itself.
-  const embedding = await embedQuery(route.hyde || question);
-  const chunks = await matchChunks(supabase, embedding, route.filter);
-  if (!chunks.length && route.filter) {
-    // An over-specific filter (a name spelled differently) should not hide everything.
-    return matchChunks(supabase, embedding, null);
-  }
-  return chunks;
+/** Embeds the question and searches all of the user's reports; needs no routing, so it runs alongside it. */
+async function search(supabase: SupabaseClient, question: string, history: HistoryTurn[]) {
+  // A follow-up ("and for how long?") means little alone, so search with the question before it too.
+  const previous = history.at(-1)?.user;
+  const embedding = await embedQuery(previous ? `${previous}\n${question}` : question);
+  return { embedding, chunks: await matchChunks(supabase, embedding, null) };
 }
 
 async function verifyFaithfulness(question: string, context: string, answer: string) {
@@ -102,7 +99,8 @@ async function* streamAnswer(prompt: Prompt, maxOutputTokens: number): AsyncGene
 
 /**
  * Routes a question to a conversational, general-medical or report-grounded answer and streams
- * the result. A single router call picks the path (and the filter and HyDE text for report questions).
+ * the result. A single router call picks the path (and the filter for report questions)
+ * while the search runs alongside it.
  */
 export async function* chatEvents(
   supabase: SupabaseClient,
@@ -121,8 +119,13 @@ export async function* chatEvents(
     return;
   }
 
+  // Both start before the first yield, so a caller that asks for the first event early gets them running.
+  const routing = routeQuestion(question, history);
+  const searching = search(supabase, question, history);
+  searching.catch(() => {}); // Reported where it is awaited; non-report questions never need it.
+
   yield { status: "Understanding your question" };
-  const route = await routeQuestion(question, history);
+  const route = await routing;
 
   if (route.intent !== "RETRIEVAL") {
     const prompt =
@@ -134,7 +137,10 @@ export async function* chatEvents(
   }
 
   yield { status: "Searching your reports" };
-  const chunks = await retrieve(supabase, route, question);
+  const found = await searching;
+  const filtered = route.filter ? await matchChunks(supabase, found.embedding, route.filter) : [];
+  // An over-specific filter (a name spelled differently) should not hide everything.
+  const chunks = filtered.length ? filtered : found.chunks;
   if (!chunks.length) {
     yield { t: NO_REPORT_CONTENT_MESSAGE };
     return;

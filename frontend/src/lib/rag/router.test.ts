@@ -5,22 +5,20 @@ import { parseRoute } from "./router";
 const now = new Date("2026-12-12T00:00:00Z");
 
 describe("parseRoute", () => {
-  it("returns intent, filter and hyde for a report question", () => {
+  it("returns intent and filter for a report question", () => {
     const raw = JSON.stringify({
       intent: "RETRIEVAL",
       filter: { patient_name: " Sarthak Mohite ", date_scope: "last_month" },
-      hyde: " Serum uric acid 5.1 mg/dL ",
     });
     expect(parseRoute(raw, now)).toEqual({
       intent: "RETRIEVAL",
       filter: { patient_name_norm: "sarthak mohite", report_year_month: "2026-11" },
-      hyde: "Serum uric acid 5.1 mg/dL",
     });
   });
 
-  it("drops filter and hyde for non-retrieval intents", () => {
-    const raw = '{"intent":"GENERAL_MEDICAL","filter":{"patient_name":"x"},"hyde":"y"}';
-    expect(parseRoute(raw, now)).toEqual({ intent: "GENERAL_MEDICAL", filter: null, hyde: "" });
+  it("drops the filter for non-retrieval intents", () => {
+    const raw = '{"intent":"GENERAL_MEDICAL","filter":{"patient_name":"x"}}';
+    expect(parseRoute(raw, now)).toEqual({ intent: "GENERAL_MEDICAL", filter: null });
   });
 
   it("accepts JSON wrapped in prose or code fences", () => {
@@ -28,7 +26,7 @@ describe("parseRoute", () => {
   });
 
   it("falls back to retrieval when the output is not JSON", () => {
-    expect(parseRoute("sure!", now)).toEqual({ intent: "RETRIEVAL", filter: null, hyde: "" });
+    expect(parseRoute("sure!", now)).toEqual({ intent: "RETRIEVAL", filter: null });
     expect(parseRoute("", now).intent).toBe("RETRIEVAL");
   });
 

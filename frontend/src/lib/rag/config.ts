@@ -3,7 +3,7 @@ import { openai } from "@ai-sdk/openai";
 /** OpenAI direct (OPENAI_API_KEY); gpt-4o-mini keeps cost to cents per day at the quotas below. */
 export const ragConfig = {
   chatModel: openai(process.env.MEDSYNC_CHAT_MODEL || "gpt-4o-mini"),
-  /** Small, fast model for the intent classifier, metadata filter and HyDE. */
+  /** Small, fast model for the intent classifier and metadata filter. */
   routerModel: openai(process.env.MEDSYNC_ROUTER_MODEL || "gpt-4o-mini"),
   /** Must produce 1536 dimensions to match report_chunks.embedding. */
   embeddingModel: openai.embedding("text-embedding-3-small"),

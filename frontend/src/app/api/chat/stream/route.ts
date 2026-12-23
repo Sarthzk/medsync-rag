@@ -27,9 +27,11 @@ export async function POST(request: Request) {
   let history: Awaited<ReturnType<typeof loadHistory>> | undefined;
   try {
     if (parsed.data.session_id) {
-      session = await getSession(supabase, parsed.data.session_id);
+      [session, history] = await Promise.all([
+        getSession(supabase, parsed.data.session_id),
+        loadHistory(supabase, parsed.data.session_id),
+      ]);
       if (!session) return jsonError(404, "Chat not found.");
-      history = await loadHistory(supabase, session.id);
     }
   } catch (e) {
     console.error("chat session lookup failed:", e);
@@ -38,6 +40,11 @@ export async function POST(request: Request) {
 
   const blocked = await consumeQuota(supabase, "chat");
   if (blocked) return blocked;
+
+  // Start answering while the question is being saved.
+  const events = chatEvents(supabase, question, history ?? [], skip_faithfulness);
+  const firstEvent = events.next();
+  firstEvent.catch(() => {}); // Reported in the stream below.
 
   let sessionInfo: { id: string; title: string; created: boolean };
   try {
@@ -65,7 +72,8 @@ export async function POST(request: Request) {
       let failed = false;
       send({ session: sessionInfo });
       try {
-        for await (const event of chatEvents(supabase, question, history ?? [], skip_faithfulness)) {
+        for (let next = await firstEvent; !next.done; next = await events.next()) {
+          const event = next.value;
           if ("t" in event) answer += event.t;
           else if ("sources" in event) sources = event.sources;
           else if ("faithfulness" in event) faithfulness = event.faithfulness;

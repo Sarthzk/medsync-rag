@@ -16,7 +16,7 @@ Website: [Visit the live app](https://medsync-iota.vercel.app/)
 
 - Frontend: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS
 - Backend: Next.js route handlers (TypeScript) on Vercel; no separate server
-- AI / RAG: Vercel AI SDK 7 with OpenAI (`gpt-4o-mini` for chat and extraction, `text-embedding-3-small` for embeddings), HyDE query rewriting, metadata filters
+- AI / RAG: Vercel AI SDK 7 with OpenAI (`gpt-4o-mini` for chat and extraction, `text-embedding-3-small` for embeddings), metadata filters
 - Data: Supabase: Auth, Postgres + pgvector (HNSW index) for report chunks, private Storage for uploaded files
 - Delivery: GitHub Actions CI (typecheck, lint, unit tests, build), Vercel hosting
 
